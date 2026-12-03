@@ -9,6 +9,7 @@ use mindtwo\LaravelAiSpark\Server\TokenCount;
 
 /**
  * @method static SparkServer connection(?string $name = null)
+ * @method static void purge(?string $name = null)
  * @method static bool health()
  * @method static string version()
  * @method static list<array{id: string, max_model_len: int|null}> models()

@@ -18,7 +18,8 @@ class SparkStatusCommand extends Command
 
     public function handle(SparkManager $manager): int
     {
-        $server = $manager->connection($this->argument('connection'));
+        $argument = $this->argument('connection');
+        $server = $manager->connection(is_string($argument) ? $argument : null);
         $config = (array) config('ai.providers.'.$server->connection);
         $attachments = AttachmentOptions::fromArray($config['attachments'] ?? []);
         $healthy = $server->health();

@@ -34,6 +34,20 @@ class SparkManager
     }
 
     /**
+     * Clear cached server instances when configuration is changed at runtime or in tests.
+     */
+    public function purge(?string $name = null): void
+    {
+        if ($name === null) {
+            $this->servers = [];
+
+            return;
+        }
+
+        unset($this->servers[$name]);
+    }
+
+    /**
      * @param  array<int, mixed>  $arguments
      */
     public function __call(string $method, array $arguments): mixed

@@ -194,11 +194,22 @@ class SparkServer
         try {
             return $this->client()->{$method}($this->serverUrl($endpoint), $payload)->throw();
         } catch (RequestException $e) {
+            $json = $e->response->json();
+            $message = is_array($json)
+                ? (data_get($json, 'error.message') ?? data_get($json, 'message') ?? data_get($json, 'detail'))
+                : null;
+
+            if (! is_string($message) || trim($message) === '') {
+                $plain = (string) preg_replace('/<[^>]+>/', ' ', $e->response->body());
+                $plain = trim((string) preg_replace('/\s+/', ' ', $plain));
+                $message = $plain !== '' ? (mb_strlen($plain) > 240 ? mb_substr($plain, 0, 240).'...' : $plain) : $e->response->reason();
+            }
+
             throw SparkServerException::requestFailed(
                 $this->connection,
                 $endpoint,
                 $e->response->status(),
-                (string) ($e->response->json('error.message') ?? $e->response->json('message') ?? $e->response->reason()),
+                (string) $message,
                 $e,
             );
         } catch (ConnectionException|PrismException $e) {
