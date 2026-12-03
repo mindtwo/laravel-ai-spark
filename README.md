@@ -71,8 +71,10 @@ SPARK_ENABLE_THINKING=false
 | `SPARK_PDF_RENDERER` | `auto` (default), `pdftoppm` or `imagick` |
 | `SPARK_PDFTOPPM_PATH` | Path to `pdftoppm` if it is not on the `PATH` |
 | `SPARK_PDF_MAX_PAGES`, `SPARK_PDF_DPI` | Page limit (20) and resolution (144) for page images |
-| `SPARK_TIMEOUT` | Timeout in seconds for the server utilities (120) |
+| `SPARK_INLINE_REMOTE_IMAGES` | Download `Image::fromUrl()` on the app server and inline as base64 (`false` default) |
+| `SPARK_TIMEOUT` | Default timeout in seconds for agent requests and server utilities (120) |
 | `SPARK_EMBEDDINGS_MODEL`, `SPARK_EMBEDDINGS_DIMENSIONS` | Only when the server also serves an embedding model |
+| `SPARK_EMBEDDINGS_SEND_DIMENSIONS`, `SPARK_EMBEDDINGS_ENCODING_FORMAT` | Optional `/v1/embeddings` `dimensions` toggle (`false`) and `encoding_format` (`float` or `base64`) |
 
 To change headers or default options beyond the variables, publish the config:
 
@@ -301,9 +303,10 @@ change between minor versions; the constraints in `composer.json` are kept narro
 ```bash
 composer test
 composer test -- --filter=structured
+composer test:live
 ```
 
-The tests fake all HTTP traffic with `Http::fake()`; no server is needed.
+Unit tests (`composer test`) fake all HTTP traffic with `Http::fake()`; no server is needed. Copy `.env.example` to `.env` and set `SPARK_URL` and `SPARK_MODEL` (plus optional `SPARK_API_KEY`, `SPARK_CF_ACCESS_*`, `SPARK_VISION_MODEL`, and `SPARK_EMBEDDINGS_MODEL`) to run `composer test:live` directly against a live vLLM endpoint.
 
 ### Code quality
 
