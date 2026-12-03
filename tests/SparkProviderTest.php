@@ -4,7 +4,11 @@ use Illuminate\Http\Client\Request;
 use Illuminate\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\Http;
 use Laravel\Ai\Ai;
+use Laravel\Ai\Embeddings;
 use Laravel\Ai\Exceptions\AiException;
+use Laravel\Ai\Files\Image;
+use Laravel\Ai\Streaming\Events\ReasoningDelta;
+use Laravel\Ai\Streaming\Events\StreamEnd;
 use mindtwo\LaravelAiSpark\SparkProvider;
 
 use function Laravel\Ai\agent;
@@ -109,3 +113,160 @@ it('fails with a clear message when cloudflare access redirects to its login pag
 
     agent(instructions: 'Be brief.')->prompt('Hello', provider: 'spark');
 })->throws(AiException::class, 'Cloudflare Access');
+
+it('omits null max_tokens and extracts vllm prefix cache and reasoning_content usage', function () {
+    Http::fake([
+        'spark.test/v1/chat/completions' => Http::response([
+            'id' => 'chatcmpl-vllm-1',
+            'model' => 'nvidia/test-model',
+            'choices' => [[
+                'index' => 0,
+                'message' => [
+                    'role' => 'assistant',
+                    'content' => '42',
+                    'reasoning_content' => '6 times 7 equals 42.',
+                ],
+                'finish_reason' => 'stop',
+            ]],
+            'usage' => [
+                'prompt_tokens' => 80,
+                'completion_tokens' => 14,
+                'prompt_tokens_details' => ['cached_tokens' => 64, 'created_cache_tokens' => 16],
+                'completion_tokens_details' => ['reasoning_tokens' => 11],
+            ],
+        ]),
+    ]);
+
+    $response = agent(instructions: 'Compute.')->prompt('6 * 7', provider: 'spark');
+
+    expect($response->text)->toBe('42')
+        ->and($response->usage->promptTokens)->toBe(80)
+        ->and($response->usage->completionTokens)->toBe(14)
+        ->and($response->usage->cacheWriteInputTokens)->toBe(16)
+        ->and($response->usage->cacheReadInputTokens)->toBe(64)
+        ->and($response->usage->reasoningTokens)->toBe(11);
+
+    Http::assertSent(fn (Request $request) => ! array_key_exists('max_tokens', $request->data()));
+});
+
+it('streams vllm delta.reasoning_content and usage chunks cleanly', function () {
+    $sse = implode("\n\n", [
+        'data: '.json_encode(['id' => 'c-1', 'model' => 'nvidia/test-model', 'choices' => [['index' => 0, 'delta' => ['reasoning_content' => 'Thinking...'], 'finish_reason' => null]]]),
+        'data: '.json_encode(['id' => 'c-1', 'model' => 'nvidia/test-model', 'choices' => [['index' => 0, 'delta' => ['content' => 'Done'], 'finish_reason' => 'stop']]]),
+        'data: '.json_encode(['id' => 'c-1', 'model' => 'nvidia/test-model', 'choices' => [], 'usage' => [
+            'prompt_tokens' => 20,
+            'completion_tokens' => 5,
+            'prompt_tokens_details' => ['cached_tokens' => 12, 'created_cache_tokens' => 8],
+            'completion_tokens_details' => ['reasoning_tokens' => 4],
+        ]]),
+        'data: [DONE]',
+    ])."\n\n";
+
+    Http::fake([
+        'spark.test/v1/chat/completions' => Http::response($sse, 200, ['Content-Type' => 'text/event-stream']),
+    ]);
+
+    $events = iterator_to_array(agent(instructions: 'Stream.')->stream('Hi', provider: 'spark'));
+
+    $reasoning = array_values(array_filter($events, fn ($e) => $e instanceof ReasoningDelta));
+    $ends = array_values(array_filter($events, fn ($e) => $e instanceof StreamEnd));
+
+    expect($reasoning)->toHaveCount(1)
+        ->and($reasoning[0]->delta)->toBe('Thinking...')
+        ->and($ends[0]->usage->cacheWriteInputTokens)->toBe(8)
+        ->and($ends[0]->usage->cacheReadInputTokens)->toBe(12)
+        ->and($ends[0]->usage->reasoningTokens)->toBe(4);
+});
+
+it('generates embeddings in float and base64 formats and omits default dimensions unless requested', function () {
+    config()->set('ai.providers.spark.models.embeddings', [
+        'default' => 'BAAI/bge-m3',
+        'dimensions' => 1024,
+    ]);
+
+    $expected = array_map(fn (int $i): float => round(($i + 1) / 1024, 5), range(0, 1023));
+    $base64 = base64_encode(pack('g*', ...$expected));
+
+    Http::fake([
+        'spark.test/v1/embeddings' => Http::sequence()
+            ->push([
+                'object' => 'list',
+                'model' => 'BAAI/bge-m3',
+                'data' => [['index' => 0, 'embedding' => $expected]],
+                'usage' => ['total_tokens' => 4],
+            ])
+            ->push([
+                'object' => 'list',
+                'model' => 'Qwen/Qwen3-Embedding-8B',
+                'data' => [['index' => 0, 'embedding' => array_slice($expected, 0, 512)]],
+                'usage' => ['total_tokens' => 4],
+            ])
+            ->push([
+                'object' => 'list',
+                'model' => 'BAAI/bge-m3',
+                'data' => [['index' => 0, 'embedding' => $base64]],
+                'usage' => ['total_tokens' => 4],
+            ]),
+    ]);
+
+    $first = Embeddings::for(['Hello'])->generate(provider: 'spark');
+    expect($first->embeddings[0])->toHaveCount(1024);
+
+    $second = Embeddings::for(['Hello'])->dimensions(512)->generate(provider: 'spark', model: 'Qwen/Qwen3-Embedding-8B');
+    expect($second->embeddings[0])->toHaveCount(512);
+
+    config()->set('ai.providers.spark.models.embeddings.encoding_format', 'base64');
+    Ai::forgetInstance('spark');
+
+    $third = Embeddings::for(['Hello'])->generate(provider: 'spark');
+    expect($third->embeddings[0])->toHaveCount(1024)
+        ->and(abs($third->embeddings[0][0] - $expected[0]))->toBeLessThan(1e-5);
+
+    $recorded = Http::recorded();
+    expect(array_key_exists('dimensions', $recorded[0][0]->data()))->toBeFalse()
+        ->and($recorded[1][0]['dimensions'])->toBe(512)
+        ->and($recorded[2][0]['encoding_format'])->toBe('base64');
+});
+
+it('handles secondary connections without a key entry and parses plain-text proxy errors', function () {
+    config()->set('ai.providers.spark-lab', [
+        'driver' => 'spark',
+        'url' => 'https://spark-lab.test/v1',
+        'models' => ['text' => ['default' => 'nvidia/lab-model']],
+    ]);
+
+    Http::fake([
+        'spark-lab.test/v1/chat/completions' => Http::response('<html><body><h1>401 Unauthorized</h1>Invalid token</body></html>', 401),
+    ]);
+
+    agent(instructions: 'Brief.')->prompt('Hi', provider: 'spark-lab');
+})->throws(AiException::class, '401 Unauthorized Invalid token');
+
+it('optionally downloads and base64-inlines remote image urls when inline_remote_images is enabled', function () {
+    config()->set('ai.providers.spark.attachments', ['inline_remote_images' => true]);
+    Ai::forgetInstance('spark');
+
+    Http::fake([
+        'internal.example.test/chart.png' => Http::response('png-bytes', 200, ['Content-Type' => 'image/png']),
+        'spark.test/v1/chat/completions' => Http::response(sparkCompletion('Chart')),
+    ]);
+
+    $response = agent(instructions: 'Describe.')->prompt(
+        'Check chart.',
+        [Image::fromUrl('https://internal.example.test/chart.png')],
+        provider: 'spark',
+    );
+
+    expect($response->text)->toBe('Chart');
+
+    Http::assertSent(function (Request $request) {
+        if ($request->url() !== 'https://spark.test/v1/chat/completions') {
+            return false;
+        }
+
+        $parts = collect($request['messages'])->firstWhere('role', 'user')['content'];
+
+        return $parts[0]['type'] === 'image_url'
+            && $parts[0]['image_url']['url'] === 'data:image/png;base64,'.base64_encode('png-bytes');
+    });
+});
