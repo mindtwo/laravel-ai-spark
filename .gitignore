@@ -1,6 +1,9 @@
 build
 composer.lock
 vendor
+.env
+.env.*
+!.env.example
 phpunit.xml
 .phpunit.result.cache
 .phpunit.cache
