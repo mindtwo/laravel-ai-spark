@@ -2,7 +2,7 @@
 
 All notable changes to `laravel-ai-spark` will be documented in this file.
 
-## Unreleased
+## 1.2.0 - 2026-12-03
 
 - Extract vLLM prefix cache (`cached_tokens`, `created_cache_tokens`) and reasoning (`reasoning_tokens`, `reasoning`, `reasoning_content`) usage and content across synchronous and streaming handlers.
 - Support `delta.reasoning_content` (emitted by vLLM `--reasoning-parser`) in SSE streams and emit `'spark'` as the stream provider.
@@ -10,6 +10,7 @@ All notable changes to `laravel-ai-spark` will be documented in this file.
 - Decode IEEE-754 float32 `encoding_format: "base64"` payloads on `/v1/embeddings` and support optional `dimensions` forwarding.
 - Apply `SPARK_TIMEOUT` as the default timeout for agent requests when `#[Timeout]` is not set, and avoid undefined-key warnings when secondary connections omit `key`.
 - Parse plain-text and HTML reverse-proxy error responses (`401`, `403`, `502`–`504`) and forward `Retry-After` on `429`.
+- Add `Spark::purge(?string $name = null)` to clear cached connections after config changes.
 - Add optional `inline_remote_images` (`SPARK_INLINE_REMOTE_IMAGES`) to base64-inline `Image::fromUrl()` attachments on isolated networks.
 - Add opt-in live LLM integration test suite (`composer test:live` / `tests/Integration/LiveSparkServerTest.php`) and `.env.example`.
 
