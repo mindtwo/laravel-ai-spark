@@ -9,6 +9,7 @@ use Laravel\Ai\AiManager;
 use mindtwo\LaravelAiSpark\Attachments\AttachmentOptions;
 use mindtwo\LaravelAiSpark\Attachments\DocumentConverter;
 use mindtwo\LaravelAiSpark\Attachments\ImageInliner;
+use mindtwo\LaravelAiSpark\Attachments\LaravelMessageMapper;
 use mindtwo\LaravelAiSpark\Console\SparkStatusCommand;
 use mindtwo\LaravelAiSpark\Prism\Spark;
 use mindtwo\LaravelAiSpark\Server\SparkManager;
@@ -34,7 +35,7 @@ class SparkServiceProvider extends ServiceProvider
 
         $this->callAfterResolving(AiManager::class, function (AiManager $manager): void {
             $manager->extend(self::DRIVER, fn (Application $app, array $config): SparkProvider => new SparkProvider(
-                new SparkGateway($app->make(Dispatcher::class)),
+                new SparkGateway($app->make(Dispatcher::class), $app->make(LaravelMessageMapper::class)),
                 $config,
                 $app->make(Dispatcher::class),
             ));

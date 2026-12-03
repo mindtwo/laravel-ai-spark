@@ -2,6 +2,7 @@
 
 namespace mindtwo\LaravelAiSpark;
 
+use Illuminate\Contracts\Events\Dispatcher;
 use Laravel\Ai\Contracts\Providers\EmbeddingProvider;
 use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Providers\Concerns;
@@ -18,6 +19,12 @@ class SparkProvider extends Provider implements EmbeddingProvider, TextProvider
     use Concerns\HasEmbeddingGateway;
     use Concerns\HasTextGateway;
     use Concerns\StreamsText;
+
+    public function __construct(SparkGateway $gateway, protected array $config, protected Dispatcher $events)
+    {
+        $this->textGateway = $gateway;
+        $this->embeddingGateway = $gateway;
+    }
 
     /**
      * Safely resolve the optional API key without triggering undefined index warnings when omitted.

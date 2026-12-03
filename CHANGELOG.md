@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-ai-spark` will be documented in this file.
 
+## Unreleased
+
+- Require Laravel AI SDK ^1.4 and replace the removed Prism gateway with the SDK’s native Chat Completions gateway.
+- Preserve vLLM request defaults, attachment conversion, streaming usage, Cloudflare Access errors and base64 embeddings.
+- Use the SDK’s `inputTokens` and `outputTokens` usage fields in tests and examples.
+
 ## 1.2.0 - 2026-12-03
 
 - Extract vLLM prefix cache (`cached_tokens`, `created_cache_tokens`) and reasoning (`reasoning_tokens`, `reasoning`, `reasoning_content`) usage and content across synchronous and streaming handlers.

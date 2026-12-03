@@ -172,8 +172,8 @@ it('2. generates synchronous chat completions with unicode and usage telemetry',
     $response = $agent->prompt('Was ist die Hauptstadt von Deutschland (ÄÖÜß)?');
 
     expect(strtolower($response->text))->toContain('berlin')
-        ->and($response->usage->promptTokens)->toBeGreaterThan(0)
-        ->and($response->usage->completionTokens)->toBeGreaterThan(0);
+        ->and($response->usage->inputTokens)->toBeGreaterThan(0)
+        ->and($response->usage->outputTokens)->toBeGreaterThan(0);
 });
 
 it('3. streams SSE text deltas and usage from /v1/chat/completions', function () {
@@ -188,7 +188,7 @@ it('3. streams SSE text deltas and usage from /v1/chat/completions', function ()
 
     expect($fullText)->not->toBe('')
         ->and($ends)->not->toBeEmpty()
-        ->and($ends[0]->usage->promptTokens)->toBeGreaterThan(0);
+        ->and($ends[0]->usage->inputTokens)->toBeGreaterThan(0);
 });
 
 it('4. executes strict JSON schema structured output without OpenRouter-only flags', function () {
@@ -277,7 +277,7 @@ it('7. handles boundary cases: max_tokens truncation, stop sequences, and unknow
     };
 
     $short = $truncated->prompt('Explain GPU tensor cores in 500 words.');
-    expect($short->usage->completionTokens)->toBeLessThanOrEqual(8);
+    expect($short->usage->outputTokens)->toBeLessThanOrEqual(8);
 
     $stopped = new #[Provider('spark'), Temperature(0.0), MaxTokens(80)] class implements Agent, HasProviderOptions
     {

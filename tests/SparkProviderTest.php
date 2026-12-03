@@ -140,8 +140,8 @@ it('omits null max_tokens and extracts vllm prefix cache and reasoning_content u
     $response = agent(instructions: 'Compute.')->prompt('6 * 7', provider: 'spark');
 
     expect($response->text)->toBe('42')
-        ->and($response->usage->promptTokens)->toBe(80)
-        ->and($response->usage->completionTokens)->toBe(14)
+        ->and($response->usage->inputTokens)->toBe(80)
+        ->and($response->usage->outputTokens)->toBe(14)
         ->and($response->usage->cacheWriteInputTokens)->toBe(16)
         ->and($response->usage->cacheReadInputTokens)->toBe(64)
         ->and($response->usage->reasoningTokens)->toBe(11);

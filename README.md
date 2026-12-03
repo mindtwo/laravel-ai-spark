@@ -27,7 +27,7 @@ when the server sits behind Cloudflare Zero Trust.
 |:------|:-----------|:-----|
 | Runtime | PHP 8.3+ | [PHP](https://www.php.net/docs.php) |
 | Framework | Laravel 12 and 13 | [Laravel](https://laravel.com/docs) |
-| AI | Laravel AI SDK 0.3, Prism 0.99 | [Laravel AI SDK](https://laravel.com/docs/ai-sdk), [Prism](https://prismphp.com) |
+| AI | Laravel AI SDK 1.4+, Prism 0.99 | [Laravel AI SDK](https://laravel.com/docs/ai-sdk), [Prism](https://prismphp.com) |
 | Server | vLLM (OpenAI-compatible API) | [vLLM](https://docs.vllm.ai/) |
 | Testing | Pest 4, Orchestra Testbench | [Pest](https://pestphp.com/docs), [Testbench](https://packages.tools/testbench) |
 | Code quality | Pint, Larastan (level 8) | [Pint](https://laravel.com/docs/pint), [Larastan](https://github.com/larastan/larastan) |
@@ -35,7 +35,7 @@ when the server sits behind Cloudflare Zero Trust.
 ## Requirements
 
 - PHP 8.3 or newer
-- Laravel 12 or 13 with `laravel/ai` installed
+- Laravel 12 or 13 with `laravel/ai` ^1.4 installed
 - A reachable vLLM server exposing `/v1/chat/completions`
 - For tool calls: vLLM started with `--enable-auto-tool-choice` and a `--tool-call-parser` matching the model
 - Optional, for PDF text: [`smalot/pdfparser`](https://github.com/smalot/pdfparser) 2.12+
@@ -279,10 +279,11 @@ default request timeout is 60 seconds; set `#[Timeout]` on agents that run again
 |:-----|:--------|
 | `src/SparkServiceProvider.php` | Registers the `spark` driver with Laravel AI and Prism, merges and publishes the config |
 | `src/SparkProvider.php` | Laravel AI provider: text, streaming and embeddings capabilities, model resolution |
-| `src/SparkGateway.php` | Routes requests to the custom Prism provider; the stock gateway only knows built-in drivers |
+| `src/SparkGateway.php` | Extends the native Laravel AI Chat Completions gateway with vLLM options and embeddings |
 | `src/Prism/Spark.php` | Prism provider: HTTP client, headers, Bearer key, default options, error mapping |
 | `src/Prism/Handlers/` | Text, stream and structured handlers built on Prism's OpenRouter handlers |
 | `src/Prism/Maps/MessageMap.php` | Keeps text and media parts in their original order |
+| `src/Attachments/LaravelMessageMapper.php` | Adapts Laravel AI attachments to the shared conversion and ordered mapping pipeline |
 | `src/Attachments/DocumentConverter.php` | Turns documents into text and page images, or throws `UnsupportedAttachmentException` |
 | `src/Attachments/Renderers/` | PDF page rendering via `pdftoppm` or Imagick, auto-detected |
 | `src/Server/SparkServer.php` | Health, version, models, tokenize and batch endpoints; `Facades/Spark.php` and `SparkManager` resolve it per connection |
@@ -291,10 +292,13 @@ default request timeout is 60 seconds; set `#[Timeout]` on agents that run again
 | `src/Prism/Concerns/BuildsRequestOptions.php` | vLLM-compatible request options (no empty `tools`) |
 | `config/ai-spark.php` | Default `spark` connection |
 
-The handlers reuse Prism's OpenRouter implementation because it speaks plain Chat Completions
-and forwards provider options into the request body. Prism's OpenAI provider is not used since
-it targets the Responses API. Both `laravel/ai` and Prism are pre-1.0, so their internals can
-change between minor versions; the constraints in `composer.json` are kept narrow on purpose.
+Laravel AI requests use the SDK's native OpenAI-compatible Chat Completions gateway. The
+separately registered Prism driver reuses Prism's OpenRouter handlers for Chat Completions
+and provider options. Both paths share the attachment conversion and ordered content mapping.
+Prism remains pre-1.0, so its constraint stays narrow to account for internal API changes.
+
+Laravel AI 1.4 reports token counts as `$response->usage->inputTokens` and
+`$response->usage->outputTokens`, including embeddings usage via `inputTokens`.
 
 ## Development
 
