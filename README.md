@@ -42,6 +42,24 @@ when the server sits behind Cloudflare Zero Trust.
 - Optional, for PDF page images: poppler's `pdftoppm` (`brew install poppler`, `apt install poppler-utils`), or the Imagick extension with Ghostscript, and a vision-capable model
 - For the [server utilities](#server-utilities) behind a proxy: `/health`, `/version`, `/tokenize` and `/detokenize` must be forwarded next to `/v1/*`
 
+## Upgrading from 1.x
+
+Version 2 requires Laravel AI SDK ^1.4 and uses its native Chat Completions gateway.
+Update both packages together:
+
+```bash
+composer require mindtwo/laravel-ai-spark:^2.0 laravel/ai:^1.4 --with-all-dependencies
+```
+
+Read token usage from `$response->usage->inputTokens` and `$response->usage->outputTokens`;
+the old SDK's `promptTokens` and `completionTokens` fields no longer exist. Embeddings use
+`$response->usage->inputTokens` as well.
+
+Agent timeouts follow the SDK default of 60 seconds or an explicit `#[Timeout]`, `timeout()`
+method or `timeout:` argument. `SPARK_TIMEOUT` applies to server utilities. For published
+connection configs, set `models.embeddings.send_dimensions` to `null` or `auto` to enable
+automatic forwarding of explicitly requested non-default dimensions; `false` disables it.
+
 ## Installation
 
 ```bash

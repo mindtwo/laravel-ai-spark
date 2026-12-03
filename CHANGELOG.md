@@ -2,7 +2,14 @@
 
 All notable changes to `laravel-ai-spark` will be documented in this file.
 
-## Unreleased
+## 2.0.0 - 2026-12-03
+
+### Breaking changes
+
+- Laravel AI SDK ^1.4 is required; SDK 0.3 is no longer supported.
+- Read token counts from `usage->inputTokens` and `usage->outputTokens` instead of `promptTokens` and `completionTokens`.
+
+### Changes
 
 - Require Laravel AI SDK ^1.4 and replace the removed Prism gateway with the SDK’s native Chat Completions gateway.
 - Preserve vLLM request defaults, attachment conversion, streaming usage, Cloudflare Access errors and base64 embeddings.
