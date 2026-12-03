@@ -8,6 +8,7 @@ use Illuminate\Support\ServiceProvider;
 use Laravel\Ai\AiManager;
 use mindtwo\LaravelAiSpark\Attachments\AttachmentOptions;
 use mindtwo\LaravelAiSpark\Attachments\DocumentConverter;
+use mindtwo\LaravelAiSpark\Attachments\ImageInliner;
 use mindtwo\LaravelAiSpark\Console\SparkStatusCommand;
 use mindtwo\LaravelAiSpark\Prism\Spark;
 use mindtwo\LaravelAiSpark\Server\SparkManager;
@@ -47,6 +48,7 @@ class SparkServiceProvider extends ServiceProvider
                 defaultOptions: $config['options'] ?? [],
                 attachments: AttachmentOptions::fromArray($config['attachments'] ?? []),
                 documents: $app->make(DocumentConverter::class),
+                images: $app->make(ImageInliner::class),
             ));
         });
     }

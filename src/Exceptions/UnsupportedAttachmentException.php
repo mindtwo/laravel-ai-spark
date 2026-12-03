@@ -109,4 +109,13 @@ class UnsupportedAttachmentException extends AiException
     {
         return new self(sprintf('Document [%s] is empty or could not be read.', $filename));
     }
+
+    public static function remoteImageDownloadFailed(string $url, string $reason, ?Throwable $previous = null): self
+    {
+        return new self(sprintf(
+            'Failed to download remote image [%s] for base64 inlining: %s',
+            $url,
+            $reason,
+        ), previous: $previous);
+    }
 }

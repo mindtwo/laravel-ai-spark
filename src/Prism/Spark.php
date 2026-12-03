@@ -5,9 +5,12 @@ namespace mindtwo\LaravelAiSpark\Prism;
 use Generator;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
 use mindtwo\LaravelAiSpark\Attachments\AttachmentOptions;
 use mindtwo\LaravelAiSpark\Attachments\DocumentConverter;
+use mindtwo\LaravelAiSpark\Attachments\ImageInliner;
 use mindtwo\LaravelAiSpark\Concerns\FailsOnRedirect;
+use mindtwo\LaravelAiSpark\Prism\Handlers\Embeddings;
 use mindtwo\LaravelAiSpark\Prism\Handlers\Stream;
 use mindtwo\LaravelAiSpark\Prism\Handlers\Structured;
 use mindtwo\LaravelAiSpark\Prism\Handlers\Text;
@@ -18,7 +21,6 @@ use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Exceptions\PrismProviderOverloadedException;
 use Prism\Prism\Exceptions\PrismRateLimitedException;
 use Prism\Prism\Exceptions\PrismRequestTooLargeException;
-use Prism\Prism\Providers\OpenRouter\Handlers\Embeddings;
 use Prism\Prism\Providers\Provider;
 use Prism\Prism\Structured\Request as StructuredRequest;
 use Prism\Prism\Structured\Response as StructuredResponse;
@@ -49,6 +51,7 @@ class Spark extends Provider
         public readonly array $defaultOptions = [],
         public readonly AttachmentOptions $attachments = new AttachmentOptions,
         protected DocumentConverter $documents = new DocumentConverter,
+        protected ImageInliner $images = new ImageInliner,
     ) {}
 
     #[\Override]
@@ -84,29 +87,38 @@ class Spark extends Provider
     public function handleRequestException(string $model, RequestException $e): never
     {
         $status = $e->response->getStatusCode();
-        $message = data_get($e->response->json(), 'error.message')
-            ?? data_get($e->response->json(), 'message')
-            ?? 'Unknown error';
+        $message = $this->extractErrorMessage($e->response);
+
+        if ($status === 429) {
+            $retryAfter = $e->response->header('Retry-After');
+
+            throw PrismRateLimitedException::make(
+                rateLimits: [],
+                retryAfter: $retryAfter !== '' ? (int) $retryAfter : null,
+            );
+        }
 
         match ($status) {
             401 => throw PrismException::providerResponseError(
                 sprintf('Spark rejected the API key (401): %s', $message)
             ),
             403 => throw PrismException::providerResponseError(
-                'Spark access denied (403). Check the Cloudflare Access service token and that the request comes from an allowed network.'
+                sprintf(
+                    'Spark access denied (403): %s. Check the Cloudflare Access service token and that the request comes from an allowed network.',
+                    $message,
+                )
             ),
             400, 404, 422 => throw PrismException::providerResponseError(
                 sprintf('Spark rejected the request for model [%s] (%d): %s', $model, $status, $message)
             ),
             413 => throw PrismRequestTooLargeException::make('Spark'),
-            429 => throw PrismRateLimitedException::make([]),
             502, 503, 504 => throw PrismProviderOverloadedException::make('Spark'),
             default => throw PrismException::providerRequestError($model, $e),
         };
     }
 
     /**
-     * Convert documents into parts vLLM accepts and apply the body defaults.
+     * Convert documents (and optionally remote image URLs) into parts vLLM accepts and apply body defaults.
      *
      * An agent may override the attachment settings with an `attachments` provider option.
      * It is consumed here and removed, because vLLM does not know the field.
@@ -118,10 +130,12 @@ class Spark extends Provider
         unset($providerOptions['attachments']);
         $request->withProviderOptions($providerOptions);
 
-        $this->documents->convertMessages(
-            $request->messages(),
-            $this->attachments->merge(is_array($overrides) ? $overrides : ['pdf' => $overrides]),
+        $attachmentOptions = $this->attachments->merge(
+            is_array($overrides) ? $overrides : ['pdf' => $overrides]
         );
+
+        $this->images->inlineMessages($request->messages(), $attachmentOptions);
+        $this->documents->convertMessages($request->messages(), $attachmentOptions);
 
         $this->applyDefaultOptions($request);
     }
@@ -139,6 +153,32 @@ class Spark extends Provider
             $this->defaultOptions,
             $request->providerOptions() ?? [],
         ));
+    }
+
+    protected function extractErrorMessage(Response $response): string
+    {
+        $json = $response->json();
+
+        if (is_array($json)) {
+            $message = data_get($json, 'error.message') ?? data_get($json, 'message') ?? data_get($json, 'detail');
+
+            if (is_array($message)) {
+                return implode(', ', array_map('strval', $message));
+            }
+
+            if (is_string($message) && trim($message) !== '') {
+                return trim($message);
+            }
+        }
+
+        $plain = (string) preg_replace('/<[^>]+>/', ' ', $response->body());
+        $plain = trim((string) preg_replace('/\s+/', ' ', $plain));
+
+        if ($plain !== '') {
+            return mb_strlen($plain) > 240 ? mb_substr($plain, 0, 240).'...' : $plain;
+        }
+
+        return $response->reason() ?: 'Unknown error';
     }
 
     /**

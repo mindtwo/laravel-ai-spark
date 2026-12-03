@@ -15,6 +15,7 @@ final readonly class AttachmentOptions
         public string $pdftoppm = 'pdftoppm',
         public int $maxPages = 20,
         public int $dpi = 144,
+        public bool $inlineRemoteImages = false,
     ) {}
 
     /**
@@ -37,6 +38,7 @@ final readonly class AttachmentOptions
             pdftoppm: (string) ($options['pdftoppm'] ?? 'pdftoppm'),
             maxPages: max(1, (int) ($options['max_pages'] ?? 20)),
             dpi: max(36, (int) ($options['dpi'] ?? 144)),
+            inlineRemoteImages: (bool) ($options['inline_remote_images'] ?? false),
         );
     }
 
@@ -55,6 +57,7 @@ final readonly class AttachmentOptions
             'pdftoppm' => $this->pdftoppm,
             'max_pages' => $this->maxPages,
             'dpi' => $this->dpi,
+            'inline_remote_images' => $this->inlineRemoteImages,
             ...$overrides,
         ]);
     }
