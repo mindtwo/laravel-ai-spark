@@ -58,12 +58,23 @@ class ImageInliner
             throw UnsupportedAttachmentException::remoteImageDownloadFailed($url, $e->getMessage(), $e);
         }
 
-        $mimeType = $this->resolveMimeType($response->header('Content-Type'), $url, $image->mimeType());
+        $body = $response->body();
 
-        return Image::fromRawContent($response->body(), $mimeType);
+        if ($body === '') {
+            throw UnsupportedAttachmentException::remoteImageDownloadFailed($url, 'Response body is empty.');
+        }
+
+        $mimeType = $this->resolveMimeType(
+            $response->header('Content-Type'),
+            $url,
+            $image->hasMimeType() ? $image->mimeType() : null,
+            $body,
+        );
+
+        return Image::fromRawContent($body, $mimeType);
     }
 
-    protected function resolveMimeType(?string $contentType, string $url, ?string $fallback): string
+    protected function resolveMimeType(?string $contentType, string $url, ?string $fallback, string $body): string
     {
         if ($contentType !== null && $contentType !== '') {
             $clean = strtolower(trim(explode(';', $contentType)[0]));
@@ -75,6 +86,12 @@ class ImageInliner
 
         if ($fallback !== null && str_starts_with($fallback, 'image/')) {
             return $fallback;
+        }
+
+        $detected = (new \finfo(FILEINFO_MIME_TYPE))->buffer($body);
+
+        if (is_string($detected) && str_starts_with($detected, 'image/')) {
+            return $detected;
         }
 
         $extension = strtolower(pathinfo((string) parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION));

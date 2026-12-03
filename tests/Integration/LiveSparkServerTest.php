@@ -2,6 +2,8 @@
 
 use Dotenv\Dotenv;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Http\Client\Events\RequestSending;
+use Illuminate\Support\Facades\Event;
 use Laravel\Ai\Ai;
 use Laravel\Ai\Attributes\MaxTokens;
 use Laravel\Ai\Attributes\Provider;
@@ -19,7 +21,9 @@ use Laravel\Ai\Promptable;
 use Laravel\Ai\Streaming\Events\StreamEnd;
 use Laravel\Ai\Streaming\Events\TextDelta;
 use Laravel\Ai\Tools\Request as ToolRequest;
-use mindtwo\LaravelAiSpark\Attachments\Renderers\PdftoppmRenderer;
+use mindtwo\LaravelAiSpark\Attachments\AttachmentOptions;
+use mindtwo\LaravelAiSpark\Attachments\Renderers\RendererResolver;
+use mindtwo\LaravelAiSpark\Exceptions\UnsupportedAttachmentException;
 use mindtwo\LaravelAiSpark\Facades\Spark;
 
 use function Laravel\Ai\agent;
@@ -45,10 +49,18 @@ function sparkLiveEnv(): array
         'SPARK_ENABLE_THINKING',
         'SPARK_TIMEOUT',
         'SPARK_PDF_MODE',
+        'SPARK_PDF_RENDERER',
+        'SPARK_PDFTOPPM_PATH',
+        'SPARK_PDF_MAX_PAGES',
+        'SPARK_PDF_DPI',
         'SPARK_INLINE_REMOTE_IMAGES',
         'SPARK_VISION_MODEL',
         'SPARK_EMBEDDINGS_MODEL',
         'SPARK_EMBEDDINGS_DIMENSIONS',
+        'SPARK_EMBEDDINGS_SEND_DIMENSIONS',
+        'SPARK_EMBEDDINGS_ENCODING_FORMAT',
+        'SPARK_EMBEDDINGS_TEST_DIMENSIONS',
+        'SPARK_REMOTE_IMAGE_URL',
         'SPARK_SKIP_NON_V1',
     ];
 
@@ -68,15 +80,8 @@ function sparkLiveEnv(): array
 
 function sparkSolidRedPngBase64(): string
 {
-    $img = imagecreatetruecolor(64, 64);
-    $red = imagecolorallocate($img, 255, 0, 0);
-    imagefilledrectangle($img, 0, 0, 63, 63, $red);
-
-    ob_start();
-    imagepng($img);
-    $png = (string) ob_get_clean();
-
-    return base64_encode($png);
+    // A fixed 64×64 red PNG; no GD extension is needed.
+    return 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAb0lEQVR4nO3PAQkAAAyEwO9feoshgnABdLep8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3IPanc8OLDQitxAAAAAElFTkSuQmCC';
 }
 
 function sparkCosineSimilarity(array $a, array $b): float
@@ -124,10 +129,10 @@ beforeEach(function () {
                 ? filter_var($env['SPARK_INLINE_REMOTE_IMAGES'], FILTER_VALIDATE_BOOL)
                 : false,
             'pdf' => $env['SPARK_PDF_MODE'] ?? 'text',
-            'renderer' => 'auto',
-            'pdftoppm' => 'pdftoppm',
-            'max_pages' => 20,
-            'dpi' => 144,
+            'renderer' => $env['SPARK_PDF_RENDERER'] ?? 'auto',
+            'pdftoppm' => $env['SPARK_PDFTOPPM_PATH'] ?? 'pdftoppm',
+            'max_pages' => (int) ($env['SPARK_PDF_MAX_PAGES'] ?? 20),
+            'dpi' => (int) ($env['SPARK_PDF_DPI'] ?? 144),
         ],
         'timeout' => (int) ($env['SPARK_TIMEOUT'] ?? 120),
         'models' => [
@@ -137,6 +142,8 @@ beforeEach(function () {
             'embeddings' => [
                 'default' => $env['SPARK_EMBEDDINGS_MODEL'] ?? null,
                 'dimensions' => (int) ($env['SPARK_EMBEDDINGS_DIMENSIONS'] ?? 1024),
+                'send_dimensions' => $env['SPARK_EMBEDDINGS_SEND_DIMENSIONS'] ?? null,
+                'encoding_format' => $env['SPARK_EMBEDDINGS_ENCODING_FORMAT'] ?? null,
             ],
         ],
     ]);
@@ -334,7 +341,7 @@ it('8. exercises native vLLM server endpoints (/health, /version, /tokenize, /de
     $this->artisan('spark:status')->assertSuccessful();
 });
 
-it('9. processes vision images and pdftoppm-rendered PDF pages when SPARK_VISION_MODEL is configured', function () {
+it('9. processes vision images and PDF pages with the configured renderer', function () {
     $visionModel = sparkLiveEnv()['SPARK_VISION_MODEL'] ?? '';
 
     if ($visionModel === '') {
@@ -351,30 +358,34 @@ it('9. processes vision images and pdftoppm-rendered PDF pages when SPARK_VISION
 
     expect(strtolower($color->text))->toContain('red');
 
-    if ((new PdftoppmRenderer)->isAvailable()) {
-        $ocrAgent = new #[Provider('spark'), MaxTokens(200)] class implements Agent, HasProviderOptions
-        {
-            use Promptable;
-
-            public function instructions(): string
-            {
-                return 'Read the rendered PDF page image and output the code.';
-            }
-
-            public function providerOptions(Lab|string $provider): array
-            {
-                return ['attachments' => ['pdf' => 'images', 'dpi' => 144]];
-            }
-        };
-
-        $ocr = $ocrAgent->prompt(
-            'What code is printed on page 1?',
-            [Document::fromString(makePdf('SPARK-SCAN-4815'), 'application/pdf')->as('scan.pdf')],
-            model: $visionModel,
-        );
-
-        expect($ocr->text)->toContain('4815');
+    try {
+        app(RendererResolver::class)->resolve(AttachmentOptions::fromArray(config('ai.providers.spark.attachments')), 'scan.pdf');
+    } catch (UnsupportedAttachmentException $e) {
+        $this->markTestSkipped('Configured PDF renderer is unavailable: '.$e->getMessage());
     }
+
+    $ocrAgent = new #[Provider('spark'), MaxTokens(200)] class implements Agent, HasProviderOptions
+    {
+        use Promptable;
+
+        public function instructions(): string
+        {
+            return 'Read the rendered PDF page image and output the code.';
+        }
+
+        public function providerOptions(Lab|string $provider): array
+        {
+            return ['attachments' => ['pdf' => 'images']];
+        }
+    };
+
+    $ocr = $ocrAgent->prompt(
+        'What code is printed on page 1?',
+        [Document::fromString(makePdf('SPARK-SCAN-4815'), 'application/pdf')->as('scan.pdf')],
+        model: $visionModel,
+    );
+
+    expect($ocr->text)->toContain('4815');
 });
 
 it('10. generates live embeddings in float and base64 formats when SPARK_EMBEDDINGS_MODEL is configured', function () {
@@ -383,6 +394,9 @@ it('10. generates live embeddings in float and base64 formats when SPARK_EMBEDDI
     if ($embModel === '') {
         $this->markTestSkipped('Set SPARK_EMBEDDINGS_MODEL in .env to run live embeddings tests.');
     }
+
+    config()->set('ai.providers.spark.models.embeddings.encoding_format', 'float');
+    Ai::forgetInstance('spark');
 
     $floatResp = Embeddings::for([
         'Self-hosted GPU inference on NVIDIA DGX Spark',
@@ -402,4 +416,90 @@ it('10. generates live embeddings in float and base64 formats when SPARK_EMBEDDI
         ->and(sparkCosineSimilarity($floatResp->embeddings[0], $b64Resp->embeddings[0]))->toBeGreaterThan(0.9999)
         ->and(sparkCosineSimilarity($floatResp->embeddings[0], $floatResp->embeddings[1]))
         ->toBeGreaterThan(sparkCosineSimilarity($floatResp->embeddings[0], $floatResp->embeddings[2]));
+});
+
+it('11. maps reasoning content when the server reports it', function () {
+    $agent = new #[MaxTokens(256)] class implements Agent, HasProviderOptions
+    {
+        use Promptable;
+
+        public function instructions(): string
+        {
+            return 'Think briefly, then answer the arithmetic question.';
+        }
+
+        public function providerOptions(Lab|string $provider): array
+        {
+            return ['chat_template_kwargs' => ['enable_thinking' => true]];
+        }
+    };
+    $response = $agent->prompt('What is 17 times 23?', provider: 'spark');
+    $message = $response->steps->last()?->raw?->json('choices.0.message') ?? [];
+    $reasoning = $message['reasoning_content'] ?? $message['reasoning'] ?? '';
+
+    if ($reasoning === '') {
+        $this->markTestSkipped('The configured model/server did not report reasoning. Enable a supported reasoning parser.');
+    }
+
+    expect($response->reasoning)->toContain($reasoning);
+});
+
+it('12. maps reported prefix cache tokens on repeated prompts', function () {
+    $agent = new #[MaxTokens(8)] class implements Agent
+    {
+        use Promptable;
+
+        public function instructions(): string
+        {
+            return str_repeat('This server is named Spark and serves local inference. ', 50).'Reply with the server name.';
+        }
+    };
+    $agent->prompt('What is the server name?', provider: 'spark');
+    $response = $agent->prompt('What is the server name?', provider: 'spark');
+    $cached = $response->steps->last()?->raw?->json('usage.prompt_tokens_details.cached_tokens');
+
+    if ($cached === null) {
+        $this->markTestSkipped('The server did not report cached_tokens; enable prompt token details to test this mapping.');
+    }
+
+    expect($response->usage->cacheReadInputTokens)->toBe($cached);
+});
+
+it('13. forwards requested dimensions when a compatible embedding model is configured', function () {
+    $env = sparkLiveEnv();
+    $dimensions = (int) ($env['SPARK_EMBEDDINGS_TEST_DIMENSIONS'] ?? 0);
+
+    if (($env['SPARK_EMBEDDINGS_MODEL'] ?? '') === '' || $dimensions < 1) {
+        $this->markTestSkipped('Set SPARK_EMBEDDINGS_MODEL and SPARK_EMBEDDINGS_TEST_DIMENSIONS for a model supporting reduced dimensions.');
+    }
+
+    config()->set('ai.providers.spark.models.embeddings.send_dimensions', true);
+    Ai::forgetInstance('spark');
+    $response = Embeddings::for(['Local GPU inference'])->dimensions($dimensions)->generate(provider: 'spark');
+    expect($response->first())->toHaveCount($dimensions);
+});
+
+it('14. inlines a remote image before sending it to the vision server', function () {
+    $env = sparkLiveEnv();
+
+    if (($env['SPARK_VISION_MODEL'] ?? '') === '' || ($env['SPARK_REMOTE_IMAGE_URL'] ?? '') === '') {
+        $this->markTestSkipped('Set SPARK_VISION_MODEL and SPARK_REMOTE_IMAGE_URL to test remote image inlining.');
+    }
+
+    config()->set('ai.providers.spark.attachments.inline_remote_images', true);
+    Ai::forgetInstance('spark');
+    $sentImage = null;
+    Event::listen(RequestSending::class, function (RequestSending $event) use (&$sentImage) {
+        if (str_ends_with($event->request->url(), '/chat/completions')) {
+            $user = collect($event->request['messages'])->firstWhere('role', 'user');
+            $sentImage = collect($user['content'])->firstWhere('type', 'image_url')['image_url']['url'] ?? null;
+        }
+    });
+
+    $response = agent('Describe the image in one sentence.')->prompt(
+        'What is shown?', [Image::fromUrl($env['SPARK_REMOTE_IMAGE_URL'])],
+        provider: 'spark', model: $env['SPARK_VISION_MODEL'],
+    );
+    expect($sentImage)->toStartWith('data:image/')
+        ->and($response->text)->not->toBe('');
 });

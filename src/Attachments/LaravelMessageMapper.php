@@ -47,7 +47,7 @@ class LaravelMessageMapper
         }
 
         if ($file instanceof RemoteImage) {
-            return PrismImage::fromUrl($file->url);
+            return PrismImage::fromUrl($file->url, $file->declaredMimeType());
         }
 
         if ($file instanceof UploadedFile) {

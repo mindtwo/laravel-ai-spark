@@ -75,7 +75,7 @@ class SparkProvider extends Provider implements EmbeddingProvider, TextProvider
     {
         $configured = data_get($this->config, 'models.embeddings.send_dimensions');
 
-        if ($configured !== null && $configured !== '') {
+        if ($configured !== null && $configured !== '' && $configured !== 'auto') {
             return filter_var($configured, FILTER_VALIDATE_BOOL);
         }
 

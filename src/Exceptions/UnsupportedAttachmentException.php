@@ -15,7 +15,7 @@ use Throwable;
  */
 class UnsupportedAttachmentException extends AiException
 {
-    public const FULL_PDF_SUPPORT = 'See "Full PDF support" in the mindtwo/laravel-ai-spark README.';
+    public const FULL_PDF_SUPPORT = 'See "PDF modes" and "Beyond page images" in the mindtwo/laravel-ai-spark README.';
 
     public static function pdfParserMissing(string $filename): self
     {

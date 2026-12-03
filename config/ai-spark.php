@@ -69,7 +69,8 @@ return [
     ],
 
     /*
-    | Timeout in seconds for agent requests and server utilities (health, tokenize, batch).
+    | Timeout in seconds for server utilities (tokenize, batch, etc.; health uses 10s).
+    | Agent requests use the SDK default of 60s or an explicit timeout / #[Timeout].
     */
 
     'timeout' => (int) env('SPARK_TIMEOUT', 120),
@@ -86,7 +87,7 @@ return [
         'embeddings' => [
             'default' => env('SPARK_EMBEDDINGS_MODEL'),
             'dimensions' => (int) env('SPARK_EMBEDDINGS_DIMENSIONS', 1024),
-            'send_dimensions' => env('SPARK_EMBEDDINGS_SEND_DIMENSIONS', false),
+            'send_dimensions' => env('SPARK_EMBEDDINGS_SEND_DIMENSIONS'),
             'encoding_format' => env('SPARK_EMBEDDINGS_ENCODING_FORMAT'),
         ],
     ],

@@ -21,8 +21,14 @@ class Embeddings
     {
         $data = $this->sendRequest($request);
 
-        if ($data === [] || ! isset($data['data'])) {
+        if (! is_array($data['data'] ?? null) || $data['data'] === []) {
             throw PrismException::providerResponseError('Spark Error: Invalid embeddings response');
+        }
+
+        foreach ($data['data'] as $item) {
+            if (! is_array($item) || ! isset($item['embedding'])) {
+                throw PrismException::providerResponseError('Spark Error: Invalid embeddings response');
+            }
         }
 
         return new EmbeddingsResponse(
@@ -47,13 +53,17 @@ class Embeddings
     protected function decodeVector(mixed $raw): array
     {
         if (is_array($raw)) {
+            if ($raw === [] || array_filter($raw, 'is_numeric') !== $raw) {
+                throw PrismException::providerResponseError('Spark Error: Invalid embedding vector');
+            }
+
             return array_values(array_map('floatval', $raw));
         }
 
         if (is_string($raw) && $raw !== '') {
             $binary = base64_decode($raw, true);
 
-            if ($binary === false || strlen($binary) % 4 !== 0) {
+            if ($binary === false || $binary === '' || strlen($binary) % 4 !== 0) {
                 throw PrismException::providerResponseError('Spark Error: Invalid base64 embedding payload');
             }
 
@@ -63,7 +73,7 @@ class Embeddings
             return $floats !== false ? array_values($floats) : [];
         }
 
-        return [];
+        throw PrismException::providerResponseError('Spark Error: Invalid embedding vector');
     }
 
     /**

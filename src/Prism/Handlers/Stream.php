@@ -6,11 +6,23 @@ use Generator;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
 use mindtwo\LaravelAiSpark\Prism\Concerns\BuildsRequestOptions;
+use mindtwo\LaravelAiSpark\Prism\Concerns\ExtractsChatUsage;
+use mindtwo\LaravelAiSpark\Prism\Concerns\ValidatesChatResponse;
 use mindtwo\LaravelAiSpark\Prism\Maps\MessageMap;
+use Prism\Prism\Enums\FinishReason;
 use Prism\Prism\Exceptions\PrismStreamDecodeException;
 use Prism\Prism\Providers\OpenRouter\Handlers\Stream as OpenRouterStream;
+use Prism\Prism\Streaming\EventID;
+use Prism\Prism\Streaming\Events\StepFinishEvent;
+use Prism\Prism\Streaming\Events\StepStartEvent;
 use Prism\Prism\Streaming\Events\StreamEvent;
 use Prism\Prism\Streaming\Events\StreamStartEvent;
+use Prism\Prism\Streaming\Events\TextCompleteEvent;
+use Prism\Prism\Streaming\Events\TextDeltaEvent;
+use Prism\Prism\Streaming\Events\TextStartEvent;
+use Prism\Prism\Streaming\Events\ThinkingCompleteEvent;
+use Prism\Prism\Streaming\Events\ThinkingEvent;
+use Prism\Prism\Streaming\Events\ThinkingStartEvent;
 use Prism\Prism\Text\Request;
 use Prism\Prism\ValueObjects\Usage;
 use Psr\Http\Message\StreamInterface;
@@ -19,28 +31,122 @@ use Throwable;
 class Stream extends OpenRouterStream
 {
     use BuildsRequestOptions;
+    use ExtractsChatUsage;
+    use ValidatesChatResponse;
 
-    /**
-     * @return Generator<StreamEvent>
-     */
+    /** @return Generator<StreamEvent> */
     public function handle(Request $request): Generator
     {
-        $response = $this->sendRequest($request);
+        // Nested tool turns and completion generators may reuse their integer keys.
+        foreach ($this->processStream($this->sendRequest($request), $request) as $event) {
+            yield $event;
+        }
+    }
 
-        foreach ($this->processStream($response, $request) as $event) {
-            if ($event instanceof StreamStartEvent) {
-                yield new StreamStartEvent(
-                    id: $event->id,
-                    timestamp: $event->timestamp,
-                    model: $event->model,
-                    provider: 'spark',
-                    metadata: $event->metadata,
-                );
+    /**
+     * Process every field of a chunk before advancing; reasoning may share a chunk with text or usage.
+     *
+     * @return Generator<StreamEvent>
+     */
+    protected function processStream(Response $response, Request $request, int $depth = 0): Generator
+    {
+        if ($depth === 0) {
+            $this->state->reset();
+        }
 
+        $text = '';
+        $toolCalls = [];
+
+        while (! $response->getBody()->eof()) {
+            $data = $this->parseNextDataLine($response->getBody());
+
+            if ($data === null) {
                 continue;
             }
 
-            yield $event;
+            $this->validateResponse($data);
+
+            if ($this->state->shouldEmitStreamStart()) {
+                $this->state->withMessageId(EventID::generate('msg'))->markStreamStarted();
+                yield new StreamStartEvent(EventID::generate(), time(), $data['model'] ?? $request->model(), 'spark');
+            }
+
+            if ($this->state->shouldEmitStepStart()) {
+                $this->state->markStepStarted();
+                yield new StepStartEvent(EventID::generate(), time());
+            }
+
+            if (($usage = $this->extractUsage($data)) !== null) {
+                $this->state->addUsage($usage);
+            }
+
+            $reasoning = $this->extractReasoningDelta($data);
+
+            if ($reasoning !== '') {
+                if ($this->state->shouldEmitThinkingStart()) {
+                    $this->state->withReasoningId(EventID::generate('reasoning'))->markThinkingStarted();
+                    yield new ThinkingStartEvent(EventID::generate(), time(), $this->state->reasoningId());
+                }
+
+                $this->state->appendThinking($reasoning);
+                yield new ThinkingEvent(EventID::generate(), time(), $reasoning, $this->state->reasoningId());
+            }
+
+            $content = $this->extractContentDelta($data);
+
+            if ($content !== '' || $this->hasToolCalls($data)) {
+                yield from $this->completeThinking();
+            }
+
+            if ($content !== '') {
+                if ($this->state->shouldEmitTextStart()) {
+                    $this->state->markTextStarted();
+                    yield new TextStartEvent(EventID::generate(), time(), $this->state->messageId());
+                }
+
+                $text .= $content;
+                yield new TextDeltaEvent(EventID::generate(), time(), $content, $this->state->messageId());
+            }
+
+            if ($this->hasToolCalls($data)) {
+                $toolCalls = $this->extractToolCalls($data, $toolCalls);
+            }
+
+            if (data_get($data, 'choices.0.finish_reason') !== null) {
+                yield from $this->completeThinking();
+                yield from $this->completeText();
+                $this->state->withFinishReason($this->mapFinishReason($data));
+
+                if ($this->mapFinishReason($data) === FinishReason::ToolCalls) {
+                    yield from $this->handleToolCalls($request, $text, $toolCalls, $depth);
+
+                    return;
+                }
+            }
+        }
+
+        yield from $this->completeThinking();
+        yield from $this->completeText();
+        $this->state->markStepFinished();
+        yield new StepFinishEvent(EventID::generate(), time());
+        yield $this->emitStreamEndEvent();
+    }
+
+    /** @return Generator<StreamEvent> */
+    protected function completeThinking(): Generator
+    {
+        if ($this->state->hasThinkingStarted()) {
+            $this->state->markThinkingCompleted();
+            yield new ThinkingCompleteEvent(EventID::generate(), time(), $this->state->reasoningId());
+        }
+    }
+
+    /** @return Generator<StreamEvent> */
+    protected function completeText(): Generator
+    {
+        if ($this->state->hasTextStarted()) {
+            $this->state->markTextCompleted();
+            yield new TextCompleteEvent(EventID::generate(), time(), $this->state->messageId());
         }
     }
 
@@ -114,18 +220,6 @@ class Stream extends OpenRouterStream
      */
     protected function extractUsage(array $data): ?Usage
     {
-        $usage = data_get($data, 'usage');
-
-        if (! is_array($usage)) {
-            return null;
-        }
-
-        return new Usage(
-            promptTokens: (int) data_get($usage, 'prompt_tokens', 0),
-            completionTokens: (int) data_get($usage, 'completion_tokens', 0),
-            cacheWriteInputTokens: (int) data_get($usage, 'prompt_tokens_details.created_cache_tokens', 0),
-            cacheReadInputTokens: (int) data_get($usage, 'prompt_tokens_details.cached_tokens', 0),
-            thoughtTokens: (int) data_get($usage, 'completion_tokens_details.reasoning_tokens', 0),
-        );
+        return is_array($data['usage'] ?? null) ? $this->extractChatUsage($data) : null;
     }
 }

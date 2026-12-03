@@ -134,3 +134,21 @@ it('fails the status check when the configured model is not served', function ()
 
     $this->artisan('spark:status')->assertFailed();
 });
+
+it('purges one cached connection or all connections after config changes', function () {
+    config()->set('ai.providers.lab', config('ai.providers.spark'));
+    $spark = Spark::connection();
+    $lab = Spark::connection('lab');
+    config()->set('ai.providers.spark.models.text.default', 'updated-model');
+
+    expect(Spark::connection())->toBe($spark)
+        ->and(Spark::model())->toBe('nvidia/test-model');
+
+    Spark::purge('spark');
+    expect(Spark::connection())->not->toBe($spark)
+        ->and(Spark::model())->toBe('updated-model')
+        ->and(Spark::connection('lab'))->toBe($lab);
+
+    Spark::purge();
+    expect(Spark::connection('lab'))->not->toBe($lab);
+});

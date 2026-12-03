@@ -23,6 +23,7 @@ use Laravel\Ai\Responses\Data\Usage;
 use Laravel\Ai\Responses\EmbeddingsResponse;
 use mindtwo\LaravelAiSpark\Attachments\AttachmentOptions;
 use mindtwo\LaravelAiSpark\Attachments\LaravelMessageMapper;
+use mindtwo\LaravelAiSpark\Support\ErrorMessage;
 
 /**
  * Adds vLLM options and attachment conversion to Laravel AI's Chat Completions gateway.
@@ -121,24 +122,10 @@ class SparkGateway extends OpenAiCompatibleGateway
                     throw $e;
                 }
 
-                $data = $e->response->json();
-                $message = is_array($data)
-                    ? (data_get($data, 'error.message') ?? data_get($data, 'message') ?? data_get($data, 'detail'))
-                    : null;
-
-                if (is_array($message)) {
-                    $message = implode(', ', array_map('strval', $message));
-                }
-
-                if (! is_string($message) || trim($message) === '') {
-                    $message = trim((string) preg_replace('/\s+/', ' ', preg_replace('/<[^>]+>/', ' ', $e->response->body()) ?? ''));
-                    $message = mb_strimwidth($message, 0, 240, '...') ?: $e->response->reason();
-                }
-
                 throw new AiException(sprintf(
                     'Spark rejected the request (%d): %s%s',
                     $status,
-                    $message,
+                    ErrorMessage::fromResponse($e->response),
                     $status === 403 ? '. Check the Cloudflare Access service token and allowed network.' : '',
                 ), $status, $e);
             }

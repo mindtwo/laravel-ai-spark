@@ -7,7 +7,7 @@ use Prism\Prism\ValueObjects\Usage;
 trait ExtractsChatUsage
 {
     /**
-     * Extract token usage including vLLM prefix cache (`cached_tokens` / `created_cache_tokens`) and reasoning tokens.
+     * Extract reported cache and reasoning tokens; created_cache_tokens is optional and version-dependent.
      *
      * @param  array<string, mixed>  $data
      */

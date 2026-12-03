@@ -6,15 +6,21 @@ All notable changes to `laravel-ai-spark` will be documented in this file.
 
 - Require Laravel AI SDK ^1.4 and replace the removed Prism gateway with the SDK’s native Chat Completions gateway.
 - Preserve vLLM request defaults, attachment conversion, streaming usage, Cloudflare Access errors and base64 embeddings.
-- Use the SDK’s `inputTokens` and `outputTokens` usage fields in tests and examples.
+- Use the SDK’s `inputTokens` and `outputTokens` usage fields in tests and examples; preserve the server-reported embeddings model in response metadata.
+- Fix automatic dimension forwarding, duplicate remote image downloads, empty downloads and nested FastAPI error parsing.
+- Strip scripts and styles from proxy error previews and preserve HTTP-200 provider errors.
+- Preserve mixed reasoning/text/usage SSE chunks and parse HTTP-date `Retry-After` values in Prism.
+- Keep sampling/token provider defaults when the request does not override them and reject malformed embedding responses.
+- Default bare test runs to the offline Unit suite; extend regressions and optional live coverage.
+- Clarify SDK agent timeout behavior, optional cache telemetry and PDF support guidance.
 
 ## 1.2.0 - 2026-12-03
 
-- Extract vLLM prefix cache (`cached_tokens`, `created_cache_tokens`) and reasoning (`reasoning_tokens`, `reasoning`, `reasoning_content`) usage and content across synchronous and streaming handlers.
+- Extract reported prefix cache (`cached_tokens` and optional `created_cache_tokens`) and reasoning token usage. Expose reasoning text through Prism additional content and stream events; Laravel AI 1.4 also exposes `$response->reasoning`.
 - Support `delta.reasoning_content` (emitted by vLLM `--reasoning-parser`) in SSE streams and emit `'spark'` as the stream provider.
 - Omit `"max_tokens": null` when an agent sets no token limit.
 - Decode IEEE-754 float32 `encoding_format: "base64"` payloads on `/v1/embeddings` and support optional `dimensions` forwarding.
-- Apply `SPARK_TIMEOUT` as the default timeout for agent requests when `#[Timeout]` is not set, and avoid undefined-key warnings when secondary connections omit `key`.
+- Avoid undefined-key warnings when secondary connections omit `key`. Agent timeouts follow the SDK default (60 seconds), `#[Timeout]`, `timeout()` or an explicit argument; `SPARK_TIMEOUT` applies to server utilities.
 - Parse plain-text and HTML reverse-proxy error responses (`401`, `403`, `502`–`504`) and forward `Retry-After` on `429`.
 - Add `Spark::purge(?string $name = null)` to clear cached connections after config changes.
 - Add optional `inline_remote_images` (`SPARK_INLINE_REMOTE_IMAGES`) to base64-inline `Image::fromUrl()` attachments on isolated networks.

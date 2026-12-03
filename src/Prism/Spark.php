@@ -14,6 +14,8 @@ use mindtwo\LaravelAiSpark\Prism\Handlers\Embeddings;
 use mindtwo\LaravelAiSpark\Prism\Handlers\Stream;
 use mindtwo\LaravelAiSpark\Prism\Handlers\Structured;
 use mindtwo\LaravelAiSpark\Prism\Handlers\Text;
+use mindtwo\LaravelAiSpark\Support\ErrorMessage;
+use mindtwo\LaravelAiSpark\Support\RetryAfter;
 use Prism\Prism\Concerns\InitializesClient;
 use Prism\Prism\Embeddings\Request as EmbeddingsRequest;
 use Prism\Prism\Embeddings\Response as EmbeddingsResponse;
@@ -94,7 +96,7 @@ class Spark extends Provider
 
             throw PrismRateLimitedException::make(
                 rateLimits: [],
-                retryAfter: $retryAfter !== '' ? (int) $retryAfter : null,
+                retryAfter: RetryAfter::seconds($retryAfter),
             );
         }
 
@@ -157,28 +159,7 @@ class Spark extends Provider
 
     protected function extractErrorMessage(Response $response): string
     {
-        $json = $response->json();
-
-        if (is_array($json)) {
-            $message = data_get($json, 'error.message') ?? data_get($json, 'message') ?? data_get($json, 'detail');
-
-            if (is_array($message)) {
-                return implode(', ', array_map('strval', $message));
-            }
-
-            if (is_string($message) && trim($message) !== '') {
-                return trim($message);
-            }
-        }
-
-        $plain = (string) preg_replace('/<[^>]+>/', ' ', $response->body());
-        $plain = trim((string) preg_replace('/\s+/', ' ', $plain));
-
-        if ($plain !== '') {
-            return mb_strlen($plain) > 240 ? mb_substr($plain, 0, 240).'...' : $plain;
-        }
-
-        return $response->reason() ?: 'Unknown error';
+        return ErrorMessage::fromResponse($response);
     }
 
     /**

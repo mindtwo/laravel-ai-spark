@@ -24,16 +24,23 @@ trait BuildsRequestOptions
     {
         $tools = ToolMap::map($request->tools());
 
-        return Arr::whereNotNull(array_merge(
+        $options = array_merge(
             $request->providerOptions() ?? [],
-            [
+            Arr::whereNotNull([
                 'temperature' => $request->temperature(),
                 'top_p' => $request->topP(),
                 'max_tokens' => $request->maxTokens(),
-                'tools' => $tools === [] ? null : $tools,
-                'tool_choice' => $tools === [] ? null : ToolChoiceMap::map($request->toolChoice()),
-            ],
+            ]),
             $additional,
-        ));
+        );
+
+        unset($options['tools'], $options['tool_choice']);
+
+        if ($tools !== []) {
+            $options['tools'] = $tools;
+            $options['tool_choice'] = ToolChoiceMap::map($request->toolChoice());
+        }
+
+        return Arr::whereNotNull($options);
     }
 }

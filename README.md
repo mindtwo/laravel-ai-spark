@@ -72,9 +72,10 @@ SPARK_ENABLE_THINKING=false
 | `SPARK_PDFTOPPM_PATH` | Path to `pdftoppm` if it is not on the `PATH` |
 | `SPARK_PDF_MAX_PAGES`, `SPARK_PDF_DPI` | Page limit (20) and resolution (144) for page images |
 | `SPARK_INLINE_REMOTE_IMAGES` | Download `Image::fromUrl()` on the app server and inline as base64 (`false` default) |
-| `SPARK_TIMEOUT` | Default timeout in seconds for agent requests and server utilities (120) |
+| `SPARK_TIMEOUT` | Server utility timeout in seconds (120); agent timeouts follow the SDK, see [Timeouts](#timeouts) |
 | `SPARK_EMBEDDINGS_MODEL`, `SPARK_EMBEDDINGS_DIMENSIONS` | Only when the server also serves an embedding model |
-| `SPARK_EMBEDDINGS_SEND_DIMENSIONS`, `SPARK_EMBEDDINGS_ENCODING_FORMAT` | Optional `/v1/embeddings` `dimensions` toggle (`false`) and `encoding_format` (`float` or `base64`) |
+| `SPARK_EMBEDDINGS_SEND_DIMENSIONS` | Unset / `auto`: send explicitly requested non-default dimensions; `true`: always send; `false`: never send |
+| `SPARK_EMBEDDINGS_ENCODING_FORMAT` | Embedding response format: `float` or `base64` |
 
 To change headers or default options beyond the variables, publish the config:
 
@@ -271,7 +272,10 @@ the model is not served, so it also works as a deploy or CI check.
 ### Timeouts
 
 Self-hosted servers usually have few parallel slots and are slower than hosted APIs. The SDK's
-default request timeout is 60 seconds; set `#[Timeout]` on agents that run against Spark.
+default agent request timeout is 60 seconds. Set `#[Timeout(120)]`, an agent's `timeout()`
+method, or the `timeout:` argument on `prompt()` / `stream()` to override it. The SDK resolves
+this value before invoking the driver. `SPARK_TIMEOUT` configures server utilities such as
+`tokenize()` and `batch()`; `health()` always uses 10 seconds.
 
 ## Architecture
 
@@ -299,6 +303,14 @@ Prism remains pre-1.0, so its constraint stays narrow to account for internal AP
 
 Laravel AI 1.4 reports token counts as `$response->usage->inputTokens` and
 `$response->usage->outputTokens`, including embeddings usage via `inputTokens`.
+The server-reported embeddings model is preserved in `$response->meta->model`.
+
+Cache and reasoning fields depend on the vLLM version, model and server flags. When reported,
+`prompt_tokens_details.cached_tokens` maps to `cacheReadInputTokens` and
+`created_cache_tokens` maps to `cacheWriteInputTokens`; unreported SDK counts stay `null`.
+See the [vLLM usage protocol](https://docs.vllm.ai/en/stable/api/vllm/entrypoints/serve/engine/protocol/).
+Reasoning text is available as `$response->reasoning` through Laravel AI 1.4, as
+`additionalContent['reasoning']` through Prism, and as reasoning delta events while streaming.
 
 ## Development
 
@@ -310,7 +322,21 @@ composer test -- --filter=structured
 composer test:live
 ```
 
-Unit tests (`composer test`) fake all HTTP traffic with `Http::fake()`; no server is needed. Copy `.env.example` to `.env` and set `SPARK_URL` and `SPARK_MODEL` (plus optional `SPARK_API_KEY`, `SPARK_CF_ACCESS_*`, `SPARK_VISION_MODEL`, and `SPARK_EMBEDDINGS_MODEL`) to run `composer test:live` directly against a live vLLM endpoint.
+Unit tests (`composer test` or bare `vendor/bin/pest`) fake HTTP traffic and do not need a server.
+Copy `.env.example` to `.env` and set `SPARK_URL` and `SPARK_MODEL` to run `composer test:live`
+against a live vLLM endpoint. Live tests honor the configured PDF renderer and embedding options.
+
+Optional live settings:
+
+- `SPARK_API_KEY` and `SPARK_CF_ACCESS_*` for authentication.
+- `SPARK_SKIP_NON_V1=true` when a proxy exposes only `/v1/*`.
+- `SPARK_VISION_MODEL` for image and PDF page tests; `SPARK_REMOTE_IMAGE_URL` for remote image inlining.
+- `SPARK_EMBEDDINGS_MODEL`, `SPARK_EMBEDDINGS_DIMENSIONS`, `SPARK_EMBEDDINGS_SEND_DIMENSIONS`
+  and `SPARK_EMBEDDINGS_ENCODING_FORMAT` for embeddings. Set `SPARK_EMBEDDINGS_TEST_DIMENSIONS`
+  to a supported reduced dimension count to test explicit forwarding.
+
+Reasoning and cache telemetry tests skip when the server does not report those fields.
+The float/base64 comparison temporarily requests both formats regardless of the configured default.
 
 ### Code quality
 

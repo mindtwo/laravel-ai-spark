@@ -6,9 +6,12 @@ use Illuminate\Support\Facades\Http;
 use Laravel\Ai\Ai;
 use Laravel\Ai\Embeddings;
 use Laravel\Ai\Exceptions\AiException;
+use Laravel\Ai\Exceptions\RateLimitedException;
 use Laravel\Ai\Files\Image;
 use Laravel\Ai\Streaming\Events\ReasoningDelta;
 use Laravel\Ai\Streaming\Events\StreamEnd;
+use Laravel\Ai\Streaming\Events\StreamStart;
+use mindtwo\LaravelAiSpark\Exceptions\UnsupportedAttachmentException;
 use mindtwo\LaravelAiSpark\SparkProvider;
 
 use function Laravel\Ai\agent;
@@ -140,6 +143,7 @@ it('omits null max_tokens and extracts vllm prefix cache and reasoning_content u
     $response = agent(instructions: 'Compute.')->prompt('6 * 7', provider: 'spark');
 
     expect($response->text)->toBe('42')
+        ->and($response->reasoning)->toBe('6 times 7 equals 42.')
         ->and($response->usage->inputTokens)->toBe(80)
         ->and($response->usage->outputTokens)->toBe(14)
         ->and($response->usage->cacheWriteInputTokens)->toBe(16)
@@ -170,12 +174,27 @@ it('streams vllm delta.reasoning_content and usage chunks cleanly', function () 
 
     $reasoning = array_values(array_filter($events, fn ($e) => $e instanceof ReasoningDelta));
     $ends = array_values(array_filter($events, fn ($e) => $e instanceof StreamEnd));
+    $starts = array_values(array_filter($events, fn ($e) => $e instanceof StreamStart));
 
     expect($reasoning)->toHaveCount(1)
+        ->and($starts[0]->provider)->toBe('spark')
         ->and($reasoning[0]->delta)->toBe('Thinking...')
         ->and($ends[0]->usage->cacheWriteInputTokens)->toBe(8)
         ->and($ends[0]->usage->cacheReadInputTokens)->toBe(12)
         ->and($ends[0]->usage->reasoningTokens)->toBe(4);
+});
+
+it('retains the response and retry after header on sdk rate limit errors', function () {
+    Http::fake(['spark.test/*' => Http::response(['error' => ['message' => 'Slow down']], 429, ['Retry-After' => '30'])]);
+
+    try {
+        agent('Brief.')->prompt('Hi', provider: 'spark');
+        $this->fail('Expected rate limit exception');
+    } catch (RateLimitedException $e) {
+        expect($e->getPrevious()->response->header('Retry-After'))->toBe('30');
+    }
+
+    Http::assertSentCount(1);
 });
 
 it('generates embeddings in float and base64 formats and omits default dimensions unless requested', function () {
@@ -259,6 +278,8 @@ it('optionally downloads and base64-inlines remote image urls when inline_remote
 
     expect($response->text)->toBe('Chart');
 
+    Http::assertSentCount(2);
+
     Http::assertSent(function (Request $request) {
         if ($request->url() !== 'https://spark.test/v1/chat/completions') {
             return false;
@@ -269,4 +290,34 @@ it('optionally downloads and base64-inlines remote image urls when inline_remote
         return $parts[0]['type'] === 'image_url'
             && $parts[0]['image_url']['url'] === 'data:image/png;base64,'.base64_encode('png-bytes');
     });
+});
+
+it('wraps failed or empty image downloads before sending a completion', function (bool $empty) {
+    config()->set('ai.providers.spark.attachments.inline_remote_images', true);
+
+    Http::fake(['internal.example.test/chart' => $empty ? Http::response('') : Http::failedConnection()]);
+
+    try {
+        agent('Describe.')->prompt('Chart?', [Image::fromUrl('https://internal.example.test/chart')], provider: 'spark');
+    } finally {
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/chat/completions'));
+    }
+})->with([false, true])->throws(UnsupportedAttachmentException::class, 'https://internal.example.test/chart');
+
+it('detects an inline image type from the downloaded bytes without another request', function () {
+    config()->set('ai.providers.spark.attachments.inline_remote_images', true);
+    $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+
+    Http::fake([
+        'internal.example.test/chart' => Http::response($png, headers: ['Content-Type' => 'application/octet-stream']),
+        'spark.test/v1/chat/completions' => Http::response(sparkCompletion('Chart')),
+    ]);
+
+    agent('Describe.')->prompt('Chart?', [Image::fromUrl('https://internal.example.test/chart')], provider: 'spark');
+
+    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $request) => str_starts_with(
+        data_get($request->data(), 'messages.1.content.0.image_url.url', ''),
+        'data:image/png;base64,',
+    ));
 });

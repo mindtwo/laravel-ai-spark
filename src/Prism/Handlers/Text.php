@@ -5,13 +5,11 @@ namespace mindtwo\LaravelAiSpark\Prism\Handlers;
 use Illuminate\Http\Client\Response;
 use mindtwo\LaravelAiSpark\Prism\Concerns\BuildsRequestOptions;
 use mindtwo\LaravelAiSpark\Prism\Concerns\ExtractsChatUsage;
+use mindtwo\LaravelAiSpark\Prism\Concerns\ValidatesChatResponse;
 use mindtwo\LaravelAiSpark\Prism\Maps\MessageMap;
-use Prism\Prism\Enums\FinishReason;
-use Prism\Prism\Exceptions\PrismException;
 use Prism\Prism\Providers\OpenRouter\Handlers\Text as OpenRouterText;
 use Prism\Prism\Providers\OpenRouter\Maps\ToolCallMap;
 use Prism\Prism\Text\Request;
-use Prism\Prism\Text\Response as TextResponse;
 use Prism\Prism\Text\Step;
 use Prism\Prism\ValueObjects\Meta;
 use Prism\Prism\ValueObjects\ToolResult;
@@ -20,22 +18,7 @@ class Text extends OpenRouterText
 {
     use BuildsRequestOptions;
     use ExtractsChatUsage;
-
-    public function handle(Request $request): TextResponse
-    {
-        $data = $this->sendRequest($request);
-
-        $this->validateResponse($data);
-
-        return match ($this->mapFinishReason($data)) {
-            FinishReason::ToolCalls => $this->handleToolCalls($data, $request),
-            FinishReason::Stop, FinishReason::Length => $this->handleStop($data, $request),
-            default => throw new PrismException(sprintf(
-                'Spark: unknown finish reason [%s]',
-                (string) data_get($data, 'choices.0.finish_reason', 'unknown'),
-            )),
-        };
-    }
+    use ValidatesChatResponse;
 
     /**
      * @return array<string, mixed>
@@ -52,16 +35,6 @@ class Text extends OpenRouterText
         );
 
         return $response->json() ?? [];
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function validateResponse(array $data): void
-    {
-        if ($data === []) {
-            throw PrismException::providerResponseError('Spark Error: Empty response');
-        }
     }
 
     /**
