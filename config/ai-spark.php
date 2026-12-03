@@ -60,6 +60,7 @@ return [
     */
 
     'attachments' => [
+        'inline_remote_images' => (bool) env('SPARK_INLINE_REMOTE_IMAGES', false),
         'pdf' => env('SPARK_PDF_MODE', 'text'),
         'renderer' => env('SPARK_PDF_RENDERER', 'auto'),
         'pdftoppm' => env('SPARK_PDFTOPPM_PATH', 'pdftoppm'),
@@ -68,7 +69,7 @@ return [
     ],
 
     /*
-    | Timeout in seconds for the server utilities (health, tokenize, batch).
+    | Timeout in seconds for agent requests and server utilities (health, tokenize, batch).
     */
 
     'timeout' => (int) env('SPARK_TIMEOUT', 120),
@@ -85,6 +86,8 @@ return [
         'embeddings' => [
             'default' => env('SPARK_EMBEDDINGS_MODEL'),
             'dimensions' => (int) env('SPARK_EMBEDDINGS_DIMENSIONS', 1024),
+            'send_dimensions' => env('SPARK_EMBEDDINGS_SEND_DIMENSIONS', false),
+            'encoding_format' => env('SPARK_EMBEDDINGS_ENCODING_FORMAT'),
         ],
     ],
 

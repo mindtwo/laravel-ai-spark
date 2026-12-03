@@ -19,6 +19,18 @@ class SparkProvider extends Provider implements EmbeddingProvider, TextProvider
     use Concerns\HasTextGateway;
     use Concerns\StreamsText;
 
+    /**
+     * Safely resolve the optional API key without triggering undefined index warnings when omitted.
+     *
+     * @return array{key: string|null}
+     */
+    public function providerCredentials(): array
+    {
+        return [
+            'key' => isset($this->config['key']) ? (string) $this->config['key'] : null,
+        ];
+    }
+
     public function defaultTextModel(): string
     {
         return $this->configuredModel('text.default');
@@ -45,6 +57,29 @@ class SparkProvider extends Provider implements EmbeddingProvider, TextProvider
     public function defaultEmbeddingsDimensions(): int
     {
         return (int) ($this->config['models']['embeddings']['dimensions'] ?? 1024);
+    }
+
+    public function defaultTimeout(): int
+    {
+        return max(1, (int) ($this->config['timeout'] ?? 120));
+    }
+
+    public function shouldSendEmbeddingsDimensions(int $dimensions): bool
+    {
+        $configured = data_get($this->config, 'models.embeddings.send_dimensions');
+
+        if ($configured !== null && $configured !== '') {
+            return filter_var($configured, FILTER_VALIDATE_BOOL);
+        }
+
+        return $dimensions !== $this->defaultEmbeddingsDimensions();
+    }
+
+    public function embeddingsEncodingFormat(): ?string
+    {
+        $format = data_get($this->config, 'models.embeddings.encoding_format');
+
+        return is_string($format) && $format !== '' ? $format : null;
     }
 
     /**
